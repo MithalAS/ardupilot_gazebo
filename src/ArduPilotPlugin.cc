@@ -79,6 +79,29 @@ GZ_ADD_PLUGIN(gz::sim::systems::ArduPilotPlugin,
 // namespace
 GZ_ADD_PLUGIN_ALIAS(gz::sim::systems::ArduPilotPlugin, "ArduPilotPlugin")
 
+struct JointState
+{
+  double position;
+  double velocity;
+  double effort;
+};
+/// \brief class joint_monitor is responsible for monitoring a joint
+class JointMonitor
+{
+  /// \brief Constructor
+  public: JointMonitor()
+  {
+  }
+
+  public: ~JointMonitor() {}
+
+  /// \brief The name of the joint being monitored
+  public: std::string jointName;
+
+  /// \brief The joint being monitored
+  public: gz::sim::Entity joint;
+};
+
 /// \brief class Control is responsible for controlling a joint
 class Control
 {
@@ -281,6 +304,18 @@ class gz::sim::systems::ArduPilotPluginPrivate
   // END IMU
   //
   ///////////////////////////////
+
+  ///////////////////////////////
+  //
+  // Joint sensors
+  //
+  /// \brief This mutex must be used when accessing Joints
+  public: std::mutex jointMsgMutex;
+
+  /// \brief A copy of the most recently received joint data
+  public: std::vector<JointState> jointStates;
+  /// \brief Have we initialized subscription to the joint data yet?
+  public: bool jointMonitorInitialized{false};
 
   ///////////////////////////////
   //
@@ -518,6 +553,7 @@ void gz::sim::systems::ArduPilotPlugin::Configure(
   this->LoadGpsSensors(sdfClone, _ecm);
   this->LoadRangeSensors(sdfClone, _ecm);
   this->LoadWindSensors(sdfClone, _ecm);
+  this->LoadJointSensors(sdfClone, _ecm);
 
   // Initialise sockets
   if (!InitSockets(sdfClone))
@@ -1030,6 +1066,61 @@ void gz::sim::systems::ArduPilotPlugin::LoadWindSensors(
         _sdf->Get("anemometer", static_cast<std::string>("")).first;
 }
 
+/////////////////////////////////////////////////
+void gz::sim::systems::ArduPilotPlugin::LoadJointSensors(
+    sdf::ElementPtr _sdf,
+    gz::sim::EntityComponentManager &/*_ecm*/)
+{
+    struct SensorIdentifier
+    {
+        std::string type;
+        int index;
+        std::string topic;
+    };
+    std::vector<SensorIdentifier> sensorIds;
+
+    // read sensor elements
+    sdf::ElementPtr sensorSdf;
+    if (_sdf->HasElement("jointSensor"))
+    {
+        sensorSdf = _sdf->GetElement("jointSensor");
+    }
+
+    while (sensorSdf)
+    {
+
+        SensorIdentifier sensorId;
+        // <index> is required
+        if (sensorSdf->HasElement("index"))
+        {
+            sensorId.index = sensorSdf->Get<int>("index");
+        }
+        else
+        {
+            gzwarn << "[" << this->dataPtr->modelName << "] "
+                << "sensor element 'index' not specified, skipping.\n";
+        }
+
+        // <topic> is required
+        if (sensorSdf->HasElement("topic"))
+        {
+            sensorId.topic = sensorSdf->Get<std::string>("topic");
+        }
+        else
+        {
+            gzwarn << "[" << this->dataPtr->modelName << "] "
+                << "sensor element 'topic' not specified, skipping.\n";
+        }
+        sensorIds.push_back(sensorId);
+
+        sensorSdf = sensorSdf->GetNextElement("sensor");
+
+        gzmsg << "[" << this->dataPtr->modelName << "] joint sensor "
+            << "type: " << sensorId.type
+            << ", index: " << sensorId.index
+            << ", topic: " << sensorId.topic
+            << "\n";
+    }
 /////////////////////////////////////////////////
 void gz::sim::systems::ArduPilotPlugin::PreUpdate(
     const gz::sim::UpdateInfo &_info,

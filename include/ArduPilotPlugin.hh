@@ -146,6 +146,11 @@ class GZ_SIM_VISIBLE ArduPilotPlugin:
       sdf::ElementPtr _sdf,
       gz::sim::EntityComponentManager &_ecm);
 
+  /// \brief Load Joint sensors
+  private: void LoadJointSensors(
+      sdf::ElementPtr _sdf,
+      gz::sim::EntityComponentManager &_ecm);
+
   /// \brief Update the control surfaces controllers.
   /// \param[in] _info Update information provided by the server.
   private: void OnUpdate();
