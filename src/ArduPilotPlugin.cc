@@ -250,6 +250,10 @@ class gz::sim::systems::ArduPilotPluginPrivate
   /// \brief Set true if have 32 servo channels
   public: bool have32Channels{true};
 
+  ///////////////////////////////
+  //
+  // IMU:
+  //
   /// \brief Have we initialized subscription to the IMU data yet?
   public: bool imuInitialized{false};
 
@@ -273,7 +277,13 @@ class gz::sim::systems::ArduPilotPluginPrivate
     imuMsg = _msg;
     imuMsgValid = true;
   }
+  //
+  // END IMU
+  //
+  ///////////////////////////////
 
+  ///////////////////////////////
+  //
   // Range sensors
 
   /// \brief This mutex must be used when accessing ranges
@@ -309,6 +319,12 @@ class gz::sim::systems::ArduPilotPluginPrivate
     this->ranges[_sensorIndex] = sample_min;
   }
 
+  // END Range sensors
+  //
+  ///////////////////////////////
+
+  ///////////////////////////////
+  //
   // Anemometer
 
   /// \brief The entity representing the anemometer.
@@ -332,6 +348,10 @@ class gz::sim::systems::ArduPilotPluginPrivate
     std::lock_guard<std::mutex> lock(this->anemometerMsgMutex);
     anemometerMsg = _msg;
   }
+
+  // END Anemometer
+  //
+  ///////////////////////////////
 
   /// \brief Pointer to an GPS sensor [optional]
   //  public: sensors::GpsSensorPtr gpsSensor;
