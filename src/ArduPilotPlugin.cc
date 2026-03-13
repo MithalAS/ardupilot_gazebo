@@ -248,7 +248,7 @@ class gz::sim::systems::ArduPilotPluginPrivate
   public: bool isNoTimeSync{true};
 
   /// \brief Set true if have 32 servo channels
-  public: bool have32Channels{false};
+  public: bool have32Channels{true};
 
   /// \brief Have we initialized subscription to the IMU data yet?
   public: bool imuInitialized{false};
