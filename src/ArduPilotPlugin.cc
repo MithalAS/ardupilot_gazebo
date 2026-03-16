@@ -79,16 +79,10 @@ GZ_ADD_PLUGIN(gz::sim::systems::ArduPilotPlugin,
 // namespace
 GZ_ADD_PLUGIN_ALIAS(gz::sim::systems::ArduPilotPlugin, "ArduPilotPlugin")
 
-struct JointState
-{
-  double position;
-  double velocity;
-  double effort;
-};
 /// \brief class joint_monitor is responsible for monitoring a joint
 class JointMonitor
 {
-  /// \brief Constructor
+/// \brief Constructor
   public: JointMonitor()
   {
   }
@@ -97,6 +91,9 @@ class JointMonitor
 
   /// \brief The name of the joint being monitored
   public: std::string jointName;
+  public: int index;
+  public: double position;
+  public: double velocity;
 
   /// \brief The joint being monitored
   public: gz::sim::Entity joint;
@@ -313,9 +310,41 @@ class gz::sim::systems::ArduPilotPluginPrivate
   public: std::mutex jointMsgMutex;
 
   /// \brief A copy of the most recently received joint data
-  public: std::vector<JointState> jointStates;
+  public: std::vector<JointMonitor> jointMonitors;
+
   /// \brief Have we initialized subscription to the joint data yet?
   public: bool jointMonitorInitialized{false};
+  /// \brief Callback for the joint monitor.
+  public: void jointMonitorCb(const gz::msgs::Model &_msg)
+  {
+    std::lock_guard<std::mutex> lock(this->jointMsgMutex);
+    // gzdbg << "jointMonitorCb.\n";
+    const std::string modelName = _msg.name();
+    for (auto joint : _msg.joint())
+    {
+      const std::string jointName = joint.name();
+      const std::string fullName = modelName + "::" + jointName;
+      for (auto monitor : jointMonitors)
+      {
+        if (fullName == monitor.jointName)
+        {
+          auto axis1 = joint.axis1();
+          // gzdbg << "full name: " << fullName << "\n";
+          // gzdbg << "axis1 position: " << axis1.position() << "\n";
+          // gzdbg << "axis1 velocity: " << axis1.velocity() << "\n";
+          // gzdbg << "index: " << monitor.index << "\n";
+          jointMonitors[monitor.index].position = axis1.position();
+          jointMonitors[monitor.index].velocity = axis1.velocity();
+        // } else {
+        //   gzdbg << "joint name "<<fullName<<" does not match monitor: " << monitor.jointName << "\n";
+        }
+      }
+    }
+  }
+  //
+  // END Joint sensors
+  //
+  ///////////////////////////////
 
   ///////////////////////////////
   //
@@ -1069,31 +1098,27 @@ void gz::sim::systems::ArduPilotPlugin::LoadWindSensors(
 /////////////////////////////////////////////////
 void gz::sim::systems::ArduPilotPlugin::LoadJointSensors(
     sdf::ElementPtr _sdf,
-    gz::sim::EntityComponentManager &/*_ecm*/)
+    gz::sim::EntityComponentManager &_ecm)
 {
-    struct SensorIdentifier
-    {
-        std::string type;
-        int index;
-        std::string topic;
-    };
-    std::vector<SensorIdentifier> sensorIds;
+    gzdbg << "Entering LoadJointSensors\n";
 
     // read sensor elements
     sdf::ElementPtr sensorSdf;
     if (_sdf->HasElement("jointSensor"))
     {
         sensorSdf = _sdf->GetElement("jointSensor");
+    } else {
+        gzdbg << "No jointSensor elements found\n";
     }
 
     while (sensorSdf)
     {
 
-        SensorIdentifier sensorId;
+        JointMonitor current_jointMonitor;
         // <index> is required
         if (sensorSdf->HasElement("index"))
         {
-            sensorId.index = sensorSdf->Get<int>("index");
+            current_jointMonitor.index = sensorSdf->Get<int>("index");
         }
         else
         {
@@ -1101,26 +1126,28 @@ void gz::sim::systems::ArduPilotPlugin::LoadJointSensors(
                 << "sensor element 'index' not specified, skipping.\n";
         }
 
-        // <topic> is required
-        if (sensorSdf->HasElement("topic"))
+        // <jointName> is required
+        if (sensorSdf->HasElement("jointName"))
         {
-            sensorId.topic = sensorSdf->Get<std::string>("topic");
+            current_jointMonitor.jointName = sensorSdf->Get<std::string>("jointName");
         }
         else
         {
             gzwarn << "[" << this->dataPtr->modelName << "] "
-                << "sensor element 'topic' not specified, skipping.\n";
+                << "sensor element 'jointName' not specified, skipping.\n";
         }
-        sensorIds.push_back(sensorId);
 
-        sensorSdf = sensorSdf->GetNextElement("sensor");
+        gzdbg << "[" << this->dataPtr->modelName << "] joint sensor:"
+        << " index: " << current_jointMonitor.index
+        // << ", topic: " << sensorId.topic
+        << ", jointName: " << current_jointMonitor.jointName
+        << "\n";
 
-        gzmsg << "[" << this->dataPtr->modelName << "] joint sensor "
-            << "type: " << sensorId.type
-            << ", index: " << sensorId.index
-            << ", topic: " << sensorId.topic
-            << "\n";
+        this->dataPtr->jointMonitors.push_back(current_jointMonitor);
+
+        sensorSdf = sensorSdf->GetNextElement("jointSensor");
     }
+}
 /////////////////////////////////////////////////
 void gz::sim::systems::ArduPilotPlugin::PreUpdate(
     const gz::sim::UpdateInfo &_info,
@@ -1212,6 +1239,72 @@ void gz::sim::systems::ArduPilotPlugin::PreUpdate(
 
         this->dataPtr->anemometerInitialized = true;
     }
+
+    // This lookup is done in PreUpdate() because in Configure()
+    // it's not possible to get the fully qualified topic name we want
+    if (!this->dataPtr->jointMonitorInitialized)
+    {
+        // Set unconditionally because we're only going to try this once.
+        this->dataPtr->jointMonitorInitialized = true;
+        std::string jointTopicName="";
+
+        for (auto &&jointMonitor : this->dataPtr->jointMonitors)
+        {
+             // try scoped names first
+            auto entities = entitiesFromScopedName(
+                jointMonitor.jointName, _ecm, this->dataPtr->model.Entity());
+
+            // fall-back to unscoped name
+            if (entities.empty())
+            {
+              entities = EntitiesFromUnscopedName(
+                jointMonitor.jointName, _ecm, this->dataPtr->model.Entity());
+            }
+
+            if (!entities.empty())
+            {
+              if (entities.size() > 1)
+              {
+                gzwarn << "Multiple joints with name ["
+                       << jointMonitor.jointName << "] found. "
+                       << "Using the first one.\n";
+              }
+
+              // select first entity
+              jointMonitor.joint = *entities.begin();
+
+              // validate
+              if (!_ecm.EntityHasComponentType(jointMonitor.joint,
+                  gz::sim::components::Joint::typeId))
+              {
+                gzerr << "Entity with name ["
+                      << jointMonitor.jointName
+                      << "] is not a joint.\n";
+              }
+              else
+              {
+                gzmsg << "Found joint with name ["
+                      << jointMonitor.jointName
+                      << "].\n";
+
+                gz::sim::Entity joints = _ecm.ParentEntity(jointMonitor.joint);
+                gzmsg << "Found joints with name ["
+                      << gz::sim::scopedName(joints, _ecm)
+                      << "].\n";
+
+                jointTopicName = gz::sim::scopedName(joints, _ecm) + "/joint_state";
+
+                gzdbg << "Computed joint sensor topic to be: "
+                    << jointTopicName << ".\n";
+                break;
+              }
+            }
+
+        }
+        this->dataPtr->node.Subscribe(jointTopicName,
+            &gz::sim::systems::ArduPilotPluginPrivate::jointMonitorCb,
+            this->dataPtr.get());
+      }
 
     // This lookup is done in PreUpdate() because in Configure()
     // it's not possible to get the fully qualified topic name we want
@@ -1789,7 +1882,7 @@ void gz::sim::systems::ArduPilotPlugin::UpdateMotorCommands(
                   raw_cmd = gz::math::clamp(raw_cmd, 0.0, 1.0);
                   this->dataPtr->controls[i].cmd =
                       multiplier * (raw_cmd + offset);
-#if 0
+#if 1
                   gzdbg << "apply input chan["
                       << this->dataPtr->controls[i].channel
                       << "] to control chan[" << i
@@ -2072,6 +2165,47 @@ void gz::sim::systems::ArduPilotPlugin::CreateStateJSON(
     writer.Double(velWldA.Y());
     writer.Double(velWldA.Z());
     writer.EndArray();
+
+    // Joint sensor
+    {
+      if (false) {
+        writer.Key("jointSensors");
+        writer.StartObject();
+        // Aquire lock on this->dataPtr->ranges
+        std::lock_guard<std::mutex> lock(this->dataPtr->jointMsgMutex);
+
+        // Assume that all range sensors with index less than
+        // ranges.size() provide data.
+        // Use switch-case fall-through to set each range sensor
+        for (size_t i = 0; i < this->dataPtr->jointMonitors.size(); ++i)
+        {
+          const std::string sensorName = "sens_" + std::to_string(i);
+
+          const std::string angle = sensorName + "_angle";
+          writer.Key(angle.c_str());
+          writer.Double(this->dataPtr->jointMonitors[i].position);
+
+          const std::string rps = sensorName + "_rps";
+          writer.Key(rps.c_str());
+          writer.Double(this->dataPtr->jointMonitors[i].velocity);
+        }
+        writer.EndObject();
+      } else {
+        // Aquire lock on this->dataPtr->ranges
+        std::lock_guard<std::mutex> lock(this->dataPtr->jointMsgMutex);
+
+        for (size_t i = 0; i < this->dataPtr->jointMonitors.size(); ++i)
+        {
+          const std::string sensorName = "sens_" + std::to_string(i);
+
+          writer.Key(sensorName.c_str());
+          writer.StartArray();
+          writer.Double(this->dataPtr->jointMonitors[i].position);
+          writer.Double(this->dataPtr->jointMonitors[i].velocity);
+          writer.EndArray();
+        }
+      }
+    }
 
     // Range sensor
     {
