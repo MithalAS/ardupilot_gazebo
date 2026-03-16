@@ -271,7 +271,7 @@ class gz::sim::systems::ArduPilotPluginPrivate
   public: bool isNoTimeSync{true};
 
   /// \brief Set true if have 32 servo channels
-  public: bool have32Channels{true};
+  public: bool have32Channels{false};
 
   ///////////////////////////////
   //
