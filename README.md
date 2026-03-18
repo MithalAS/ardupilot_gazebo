@@ -1,4 +1,8 @@
-# ArduPilot Gazebo Plugin
+# Remora ArduPilot Gazebo Plugin
+
+Basically added the possibility to get info on the rotor_joints.
+
+This enables getting rpm and wheel encoder distance
 
 [![ubuntu-build](https://github.com/ArduPilot/ardupilot_gazebo/actions/workflows/ubuntu-build.yml/badge.svg)](https://github.com/ArduPilot/ardupilot_gazebo/actions/workflows/ubuntu-build.yml)
 [![ccplint](https://github.com/ArduPilot/ardupilot_gazebo/actions/workflows/ccplint.yml/badge.svg)](https://github.com/ArduPilot/ardupilot_gazebo/actions/workflows/ccplint.yml)
